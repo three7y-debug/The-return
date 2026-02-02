@@ -980,11 +980,11 @@
     <!-- =========================
          3. 逻辑脚本 (安全 + 交互)
          ========================= -->
-    <script>
+<script>
         // === 配置 Supabase ===
         const SB_URL = 'https://pmwyaurowpsctechyrlp.supabase.co';
         const SB_KEY = 'sb_publishable_hCn5yOXQZCx5y5oncqqm8w_i9nD7BS9';
-        const STORAGE_KEY = 'manifestation_journal_v10_royal_'; // 保持原有的key以防老用户数据丢失
+        const STORAGE_KEY = 'manifestation_journal_v10_royal_'; 
 
         const _supabase = supabase.createClient(SB_URL, SB_KEY);
         const gateBtn = document.getElementById('gate-submit-btn');
@@ -996,17 +996,18 @@
                 gateBtn.disabled = false;
                 gateBtn.innerText = "开启之旅";
                 gateMsg.innerText = "系统就绪，请输入密钥";
-                gateMsg.style.color = "#C5A059";
             } else {
                 setTimeout(initSecureFlow, 500);
             }
         }
 
-        // === B. 核心验证逻辑 (Supabase) ===
-        async function validateLicense(key) {
+        // === B. 核心验证逻辑 (支持无感静默验证) ===
+        async function validateLicense(key, isSilent = false) {
             try {
-                gateBtn.disabled = true;
-                gateMsg.innerText = "正在通过星际链路验证...";
+                if (!isSilent) {
+                    gateBtn.disabled = true;
+                    gateMsg.innerText = "正在通过星际链路验证...";
+                }
                 
                 const fp = await FingerprintJS.load();
                 const result = await fp.get();
@@ -1019,59 +1020,63 @@
                     .eq('license_key', key)
                     .single();
 
-                if (error) {
-                    if (error.code === 'PGRST116') gateMsg.innerText = "无效密钥，请检查输入。";
-                    else gateMsg.innerText = "数据库连接错误: " + error.message;
+                // 如果是静默验证且出错（密钥被删或失效），则强制跳回登录页
+                if (error || !data) {
+                    if (isSilent) {
+                        localStorage.removeItem(STORAGE_KEY + 'secure_token');
+                        location.reload();
+                    } else {
+                        gateMsg.innerText = "无效密钥，请检查输入。";
+                    }
                     return;
                 }
 
-                // 2. 绑定或校验
+                // 2. 绑定或校验指纹
                 if (!data.device_id) {
-                    gateMsg.innerText = "检测到新设备，正在绑定授权...";
+                    // 首次绑定
                     const { error: bindErr } = await _supabase
                         .from('licenses')
                         .update({ device_id: deviceID })
                         .eq('license_key', key);
-                    
                     if (bindErr) throw bindErr;
                     unlockJournal(key);
                 } else if (data.device_id === deviceID) {
+                    // 指纹匹配成功
                     unlockJournal(key);
                 } else {
+                    // 指纹不匹配（被盗卖到多台设备）
+                    if (isSilent) localStorage.removeItem(STORAGE_KEY + 'secure_token');
+                    document.getElementById('secure-gate-overlay').style.display = 'flex';
+                    document.getElementById('protected-content-wrapper').style.display = 'none';
                     gateMsg.innerText = "权限拒绝：该密钥已绑定其他设备。";
                     gateMsg.style.color = "#a63d3d";
                 }
 
             } catch (err) {
                 console.error(err);
-                gateMsg.innerText = "系统异常: " + err.message;
+                if (!isSilent) gateMsg.innerText = "系统异常: " + err.message;
             } finally {
                 gateBtn.disabled = false;
             }
         }
 
         function unlockJournal(key) {
-            // 保存凭证
+            // 保存密钥到本地，下次进来实现无感
             localStorage.setItem(STORAGE_KEY + 'secure_token', key);
-            
-            // 界面切换
+            // 立即开门
             document.getElementById('secure-gate-overlay').style.display = 'none';
             document.getElementById('protected-content-wrapper').style.display = 'block';
-            
-            // 加载用户数据 (原来的逻辑)
             loadSavedData();
         }
 
         // === C. 原有的功能逻辑 (数据保存 & 交互) ===
         function loadSavedData() {
-            // 恢复文字输入
             document.querySelectorAll('.savable').forEach((input, index) => {
                 const k = input.id ? (STORAGE_KEY + input.id) : (STORAGE_KEY + 'text_' + index);
                 input.value = localStorage.getItem(k) || '';
                 input.addEventListener('input', function() { localStorage.setItem(k, this.value); });
             });
 
-            // 恢复勾选状态
             document.querySelectorAll('.savable-check').forEach(check => {
                 const id = check.getAttribute('data-id');
                 if (localStorage.getItem(STORAGE_KEY + 'check_' + id) === 'true') check.classList.add('active');
@@ -1082,26 +1087,23 @@
                 });
             });
 
-            // 恢复菜单勾选
             document.querySelectorAll('.savable-menu').forEach(check => {
                 const id = check.getAttribute('data-id');
                 if (localStorage.getItem(STORAGE_KEY + 'menu_' + id) === 'true') check.classList.add('checked');
             });
 
-            // 恢复图片
             const savedImg = localStorage.getItem(STORAGE_KEY + 'vision_image');
             if (savedImg) {
-                document.getElementById('user-vision-photo').src = savedImg;
-                document.getElementById('user-vision-photo').style.display = 'block';
+                const img = document.getElementById('user-vision-photo');
+                img.src = savedImg; img.style.display = 'block';
                 document.getElementById('photo-upload-hint').style.display = 'none';
             }
             const savedIdeal = localStorage.getItem(STORAGE_KEY + 'ideal_image');
             if (savedIdeal) {
-                document.getElementById('ideal-sp-photo').src = savedIdeal;
-                document.getElementById('ideal-sp-photo').style.display = 'block';
+                const img = document.getElementById('ideal-sp-photo');
+                img.src = savedIdeal; img.style.display = 'block';
                 document.getElementById('ideal-photo-hint').style.display = 'none';
             }
-
             updateProgress();
         }
 
@@ -1109,10 +1111,11 @@
             const total = document.querySelectorAll('.savable-check').length;
             const checked = document.querySelectorAll('.savable-check.active').length;
             const pct = total === 0 ? 0 : (checked / total * 100);
-            document.getElementById('progress-bar').style.width = pct + '%';
+            const bar = document.getElementById('progress-bar');
+            if(bar) bar.style.width = pct + '%';
         }
 
-        // 交互功能函数
+        // 交互功能
         document.querySelectorAll('.menu-item').forEach(item => {
             item.addEventListener('click', function() {
                 const checkbox = this.querySelector('.menu-checkbox');
@@ -1122,17 +1125,12 @@
             });
         });
 
-        function toggleBridgeCheck(el) {
-            el.querySelector('.bridge-check').classList.toggle('checked');
-        }
-
         function handleImageUpload(input) {
             if (input.files && input.files[0]) {
                 const reader = new FileReader();
-                reader.onload = function(e) {
+                reader.onload = e => {
                     const img = document.getElementById('user-vision-photo');
-                    img.src = e.target.result;
-                    img.style.display = 'block';
+                    img.src = e.target.result; img.style.display = 'block';
                     document.getElementById('photo-upload-hint').style.display = 'none';
                     try { localStorage.setItem(STORAGE_KEY + 'vision_image', e.target.result); } catch(e){}
                 };
@@ -1143,10 +1141,9 @@
         function handleIdealImageUpload(input) {
             if (input.files && input.files[0]) {
                 const reader = new FileReader();
-                reader.onload = function(e) {
+                reader.onload = e => {
                     const img = document.getElementById('ideal-sp-photo');
-                    img.src = e.target.result;
-                    img.style.display = 'block';
+                    img.src = e.target.result; img.style.display = 'block';
                     document.getElementById('ideal-photo-hint').style.display = 'none';
                     try { localStorage.setItem(STORAGE_KEY + 'ideal_image', e.target.result); } catch(e){}
                 };
@@ -1171,27 +1168,6 @@
             }, 2500);
         }
 
-        function transmuteTarot() {
-            const badInput = document.getElementById('tarot-bad');
-            const truthOutput = document.getElementById('tarot-truth');
-            if(!badInput.value.trim()) return alert("请先写下解读");
-            
-            badInput.style.textDecoration = "line-through";
-            badInput.style.opacity = "0.5";
-            truthOutput.style.opacity = "0";
-            
-            setTimeout(() => {
-                const msgs = [
-                    "这张牌只是在清理旧能量。实际上，这意味着你们的关系正在经历必要的重组，为了更好的未来。",
-                    "这一卦象显示的是过去的残影。真相是：他正在克服内心的恐惧向你走来。",
-                    "表象是阻碍，实相是保护。宇宙正在以此考验你的信心，通关奖励就是你的愿望。",
-                    "任何预测都无法超越自由意志。我现在的能量已经改写了结局：我们注定幸福。"
-                ];
-                truthOutput.innerHTML = msgs[Math.floor(Math.random() * msgs.length)];
-                truthOutput.style.opacity = "1";
-            }, 500);
-        }
-
         function sealEnvelope(btn) {
             const txt = document.getElementById('universe-order-text');
             if(!txt.value.trim()) return alert("请先写下愿望");
@@ -1199,13 +1175,6 @@
             btn.innerHTML = "Sent";
             txt.setAttribute('readonly', true);
             alert("✨ 订单已发送至宇宙中心 ✨");
-        }
-
-        function sendInvite(btn) {
-            btn.innerHTML = "Sent with Love ✨";
-            btn.style.background = "#fff";
-            btn.style.color = "var(--gold-accent)";
-            alert("请帖已发出！宇宙已经预留了最好的档期。");
         }
 
         function showComfort() {
@@ -1222,18 +1191,27 @@
             }
         }
 
-        // === D. 启动监听 ===
+        // === D. 启动监听 (关键逻辑修正) ===
         gateBtn.onclick = () => {
             const val = document.getElementById('license-gate-input').value.trim();
-            if(val) validateLicense(val);
+            if(val) validateLicense(val, false);
         };
 
         window.onload = () => {
             initSecureFlow();
-            // 自动登录尝试
             const token = localStorage.getItem(STORAGE_KEY + 'secure_token');
-            if(token) validateLicense(token);
+            if(token) {
+                // 【核心修改】如果有历史密钥，先直接开门展示内容（实现秒开）
+                document.getElementById('secure-gate-overlay').style.display = 'none';
+                document.getElementById('protected-content-wrapper').style.display = 'block';
+                loadSavedData();
+                // 在后台偷偷验证指纹，防止用户修改本地缓存作弊
+                validateLicense(token, true);
+            } else {
+                // 没验证过，老老实实显示大门
+                document.getElementById('secure-gate-overlay').style.display = 'flex';
+            }
         };
-    </script>
+    </script>       
 </body>
 </html>
